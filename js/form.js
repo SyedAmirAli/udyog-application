@@ -457,17 +457,19 @@
   form.addEventListener('focusout', (e) => { const k = e.target.dataset?.k; if (k && e.target.type !== 'radio') validate(k, true); });
   form.addEventListener('submit', (e) => e.preventDefault());
 
-  // photo: downscale to keep localStorage small
+  // photo: open the crop/resize editor, then store a small JPEG (keeps localStorage light)
   form.addEventListener('change', async (e) => {
     if (e.target.id !== 'photo-input' || !e.target.files[0]) return;
+    const file = e.target.files[0];
+    e.target.value = '';
     try {
-      const url = await shrinkImage(e.target.files[0], 360, 420);
+      const url = await openPhotoEditor(file);
+      if (!url) return;
       data.photo = url;
       persist();
       document.getElementById('photo-box').innerHTML = `<img src="${url}" class="size-full object-cover">`;
       document.getElementById('photo-remove').classList.remove('hidden');
     } catch (err) { UI.toast('ছবিটি পড়া যায়নি', 'err'); }
-    e.target.value = '';
   });
   form.addEventListener('click', async (e) => {
     const addBtn = e.target.closest('[data-rep-add]'), delBtn = e.target.closest('[data-rep-del]');
@@ -497,24 +499,148 @@
       UI.icons();
     }
   });
-  function shrinkImage(file, maxW, maxH) {
+  // ---------- photo crop / resize editor ----------
+  const PHOTO_W = 360, PHOTO_H = 420, PHOTO_MAX_BYTES = 400 * 1024;
+  const dataUrlBytes = (url) => Math.round((url.length - url.indexOf(',') - 1) * 0.75);
+
+  function loadImage(file) {
     return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
       const img = new Image();
-      img.onload = () => {
-        // crop to passport ratio (maxW:maxH) from the center, then scale down
-        const ratio = maxW / maxH;
-        let sw = img.width, sh = img.height, sx = 0, sy = 0;
-        if (sw / sh > ratio) { sw = sh * ratio; sx = (img.width - sw) / 2; } else { sh = sw / ratio; sy = (img.height - sh) / 2; }
-        const c = document.createElement('canvas');
-        const scale = Math.min(1, maxW / sw);
-        c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
-        c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(img.src);
-        resolve(c.toDataURL('image/jpeg', 0.85));
-      };
-      img.onerror = reject;
-      img.src = URL.createObjectURL(file);
+      img.onload = () => resolve({ img, url });
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+      img.src = url;
     });
+  }
+
+  // Draws the chosen crop rectangle into a 360×420 canvas and keeps the result under
+  // PHOTO_MAX_BYTES by lowering JPEG quality, falling back to a smaller size.
+  function encodePhoto(img, crop) {
+    const canvas = document.createElement('canvas');
+    canvas.width = PHOTO_W; canvas.height = PHOTO_H;
+    canvas.getContext('2d').drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, PHOTO_W, PHOTO_H);
+    for (let q = 0.9; q >= 0.5; q -= 0.1) {
+      const url = canvas.toDataURL('image/jpeg', q);
+      if (dataUrlBytes(url) <= PHOTO_MAX_BYTES) return url;
+    }
+    const small = document.createElement('canvas');
+    small.width = 288; small.height = 336;
+    small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
+    return small.toDataURL('image/jpeg', 0.7);
+  }
+
+  // Modal crop tool: drag to reposition, slider (or wheel) to zoom, then save.
+  // Resolves with the cropped JPEG data URL, or null if cancelled.
+  function openPhotoEditor(file) {
+    return loadImage(file).then(({ img, url }) => new Promise((resolve) => {
+      const VW = 240, VH = 280;
+      const state = { zoom: 1, ox: 0, oy: 0 };
+      const base = Math.max(VW / img.width, VH / img.height);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'fixed inset-0 z-[80] flex items-end justify-center bg-ink/50 backdrop-blur-sm sm:items-center sm:p-4';
+      wrap.innerHTML = `
+        <div class="card w-full max-w-sm overflow-hidden rounded-b-none sm:rounded-card">
+          <div class="flex items-center gap-2 border-b border-line p-4">
+            <i data-lucide="crop" class="size-5 text-brand-500"></i>
+            <b class="flex-1">ছবি সাজান ও ছোট করুন</b>
+            <button type="button" data-x class="btn btn-ghost btn-icon"><i data-lucide="x"></i></button>
+          </div>
+          <div class="p-4">
+            <div class="flex justify-center">
+              <div data-view class="relative overflow-hidden rounded-xl border border-line bg-canvas" style="width:${VW}px;height:${VH}px;touch-action:none;cursor:grab">
+                <img data-img alt="" class="pointer-events-none absolute left-0 top-0 max-w-none select-none" style="transform-origin:0 0">
+              </div>
+            </div>
+            <div class="mt-3 flex items-center gap-2">
+              <i data-lucide="zoom-out" class="size-4 shrink-0 text-muted"></i>
+              <input data-zoom type="range" min="1" max="3" step="0.01" value="1" class="w-full accent-brand-500">
+              <i data-lucide="zoom-in" class="size-4 shrink-0 text-muted"></i>
+            </div>
+            <p class="mt-2 text-center text-xs text-muted">ছবি টেনে সাজান, স্লাইডার দিয়ে বড়/ছোট করুন। চূড়ান্ত ছবি ${S.toBn(PHOTO_W)}×${S.toBn(PHOTO_H)} px।</p>
+          </div>
+          <div class="flex gap-2 border-t border-line p-4">
+            <button type="button" data-x class="btn btn-outline flex-1">বাতিল</button>
+            <button type="button" data-ok class="btn btn-primary flex-1"><i data-lucide="check"></i>সংরক্ষণ করুন</button>
+          </div>
+        </div>`;
+
+      const view = wrap.querySelector('[data-view]');
+      const imgEl = wrap.querySelector('[data-img]');
+      const zoomEl = wrap.querySelector('[data-zoom]');
+      imgEl.src = img.src;
+      document.body.appendChild(wrap);
+      document.body.style.overflow = 'hidden';
+      UI.icons();
+
+      const paint = () => {
+        const dw = img.width * base * state.zoom, dh = img.height * base * state.zoom;
+        state.ox = Math.min(0, Math.max(VW - dw, state.ox));
+        state.oy = Math.min(0, Math.max(VH - dh, state.oy));
+        imgEl.style.width = dw + 'px'; imgEl.style.height = dh + 'px';
+        imgEl.style.maxWidth = 'none';
+        imgEl.style.transform = `translate(${state.ox}px, ${state.oy}px)`;
+      };
+      const reset = () => {
+        state.ox = (VW - img.width * base * state.zoom) / 2;
+        state.oy = (VH - img.height * base * state.zoom) / 2;
+        paint();
+      };
+      reset();
+
+      const close = (result) => {
+        wrap.remove();
+        document.body.style.overflow = '';
+        document.removeEventListener('keydown', onKey);
+        URL.revokeObjectURL(url);
+        resolve(result);
+      };
+      const onKey = (ev) => { if (ev.key === 'Escape') close(null); };
+      document.addEventListener('keydown', onKey);
+
+      wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.closest('[data-x]')) close(null); });
+      wrap.querySelector('[data-ok]').addEventListener('click', () => {
+        const scale = base * state.zoom;
+        const crop = { sx: -state.ox / scale, sy: -state.oy / scale, sw: VW / scale, sh: VH / scale };
+        try { close(encodePhoto(img, crop)); } catch (err) { console.error(err); UI.toast('ছবিটি সংরক্ষণ করা যায়নি', 'err'); close(null); }
+      });
+
+      // zoom, keeping the crop centre fixed
+      zoomEl.addEventListener('input', () => {
+        const old = base * state.zoom;
+        const cx = (VW / 2 - state.ox) / old, cy = (VH / 2 - state.oy) / old;
+        state.zoom = +zoomEl.value;
+        const next = base * state.zoom;
+        state.ox = VW / 2 - cx * next; state.oy = VH / 2 - cy * next;
+        paint();
+      });
+
+      // drag to reposition
+      let drag = null;
+      view.addEventListener('pointerdown', (ev) => {
+        drag = { x: ev.clientX, y: ev.clientY, ox: state.ox, oy: state.oy };
+        view.setPointerCapture(ev.pointerId);
+        view.style.cursor = 'grabbing';
+      });
+      view.addEventListener('pointermove', (ev) => {
+        if (!drag) return;
+        state.ox = drag.ox + (ev.clientX - drag.x);
+        state.oy = drag.oy + (ev.clientY - drag.y);
+        paint();
+      });
+      const endDrag = (ev) => { if (drag) { drag = null; view.style.cursor = 'grab'; try { view.releasePointerCapture(ev.pointerId); } catch {} } };
+      view.addEventListener('pointerup', endDrag);
+      view.addEventListener('pointercancel', endDrag);
+
+      // wheel zoom
+      view.addEventListener('wheel', (ev) => {
+        ev.preventDefault();
+        const next = Math.min(3, Math.max(1, state.zoom - ev.deltaY * 0.002));
+        if (next === state.zoom) return;
+        zoomEl.value = next;
+        zoomEl.dispatchEvent(new Event('input'));
+      }, { passive: false });
+    }));
   }
 
   function goto(i, focusId) {
