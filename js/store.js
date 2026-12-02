@@ -89,6 +89,12 @@
     exportJSON() {
       return JSON.stringify({ app: 'udyog', version: 1, exportedAt: new Date().toISOString(), applications: this.list() }, null, 2);
     },
+    // Backup a single application. Same envelope as exportJSON, so importJSON reads it too.
+    exportApp(id) {
+      const a = this.get(id);
+      if (!a) return null;
+      return JSON.stringify({ app: 'udyog', version: 1, exportedAt: new Date().toISOString(), applications: [a] }, null, 2);
+    },
     importJSON(text) {
       const parsed = JSON.parse(text);
       const list = Array.isArray(parsed) ? parsed : parsed.applications;
