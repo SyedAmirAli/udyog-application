@@ -76,6 +76,7 @@ document.getElementById('hdr').outerHTML = UI.header('dashboard');
           <div class="mt-4 flex items-center gap-1.5 border-t border-line pt-4">
             <a href="form.html?id=${a.id}" class="btn btn-soft flex-1"><i data-lucide="pencil"></i>এডিট</a>
             <a href="preview.html?id=${a.id}" class="btn btn-outline flex-1"><i data-lucide="eye"></i>প্রিভিউ</a>
+            <button data-exp="${a.id}" class="btn btn-ghost btn-icon" title="এই আবেদনের ব্যাকআপ ডাউনলোড"><i data-lucide="download"></i></button>
             <button data-dup="${a.id}" class="btn btn-ghost btn-icon" title="ডুপ্লিকেট"><i data-lucide="copy"></i></button>
             <button data-del="${a.id}" class="btn btn-ghost btn-icon hover:text-berry-500" title="মুছুন"><i data-lucide="trash-2"></i></button>
           </div>
@@ -85,7 +86,15 @@ document.getElementById('hdr').outerHTML = UI.header('dashboard');
     }
 
     document.getElementById('list').addEventListener('click', async (e) => {
-      const dup = e.target.closest('[data-dup]'), del = e.target.closest('[data-del]');
+      const dup = e.target.closest('[data-dup]'), del = e.target.closest('[data-del]'), exp = e.target.closest('[data-exp]');
+      if (exp) {
+        const a = Store.get(exp.dataset.exp);
+        const json = Store.exportApp(exp.dataset.exp);
+        if (!json) return UI.toast('আবেদনটি পাওয়া যায়নি', 'err');
+        const slug = (a?.data?.name_en || a?.data?.name_bn || 'application').trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '-').slice(0, 50) || 'application';
+        UI.download(`UDYOG-${slug}.json`, json);
+        UI.toast('আবেদনের ব্যাকআপ ডাউনলোড হয়েছে');
+      }
       if (dup) {
         const copy = Store.duplicate(dup.dataset.dup);
         if (copy) { UI.toast('আবেদনের একটি কপি তৈরি হয়েছে'); render(); }
