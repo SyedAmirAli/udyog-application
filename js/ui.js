@@ -207,6 +207,7 @@
       d.addEventListener('click', (e) => { if (e.target === d) d.close('cancel'); });
       d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => d.close(b.dataset.close)));
       d.showModal();
+      opts.onMount?.(d);
     });
   }
 

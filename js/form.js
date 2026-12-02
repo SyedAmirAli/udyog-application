@@ -13,6 +13,7 @@
   // ---------- header ----------
   document.getElementById('hdr').outerHTML = UI.header('', `
     <span data-save-state class="mx-1 hidden items-center gap-1.5 text-xs font-medium text-muted lg:inline-flex"></span>
+    <button id="btn-check" class="btn btn-ghost max-lg:hidden" title="সব ঘর একসাথে যাচাই করুন"><i data-lucide="clipboard-check"></i>যাচাই</button>
     <button data-clear class="btn btn-ghost hover:text-berry-500 max-lg:hidden" title="সব তথ্য মুছুন"><i data-lucide="eraser"></i>Clear All</button>
     <button id="btn-preview" class="btn btn-primary max-sm:px-3.5"><i data-lucide="eye"></i>প্রিভিউ</button>`, { menu: true });
 
@@ -32,7 +33,8 @@
     </div>
     <nav data-steps class="card p-2" aria-label="ধাপসমূহ"></nav>
     ${UI.promo('side', 'form-' + where)}
-    ${where === 'drawer' ? `<button type="button" data-clear class="btn btn-danger h-11 w-full"><i data-lucide="eraser"></i>Clear All · সব তথ্য মুছুন</button>` : ''}
+    ${where === 'drawer' ? `<button type="button" data-check class="btn btn-outline h-11 w-full"><i data-lucide="clipboard-check"></i>সব ঘর যাচাই করুন</button>
+    <button type="button" data-clear class="btn btn-danger h-11 w-full"><i data-lucide="eraser"></i>Clear All · সব তথ্য মুছুন</button>` : ''}
     <div class="rounded-card border border-brand-100 bg-brand-50/70 p-4 text-sm leading-relaxed text-brand-800">
       <div class="flex items-center gap-2 font-semibold"><i data-lucide="shield-check" class="size-4"></i>তথ্য নিরাপদ</div>
       <p class="mt-1 text-brand-700/90">সব তথ্য শুধু আপনার ব্রাউজারে থাকে, কোনো সার্ভারে পাঠানো হয় না।</p>
@@ -337,6 +339,52 @@
     UI.icons();
   }
 
+  // ---------- full-form summary (all steps at once) ----------
+  // Combines format problems (RULES) and empty required fields, groups them per step,
+  // and lets each row jump straight to that field.
+  const fieldLabel = (f) => [f.num, f.label.includes(' — ') ? f.label : f.label + (f.sub && f.type !== 'radio' && !f.label.includes(f.sub) ? ' — ' + f.sub : '')].filter(Boolean).join(' ');
+  function validationSummary() {
+    const issues = [];
+    S.allFields().forEach((f) => {
+      if (!S.visible(data, f)) return;
+      const base = S.baseKey(f.id);
+      const msg = RULES[base] ? RULES[base](data[f.id]) : '';
+      if (msg) issues.push({ step: f.step, id: f.id, label: fieldLabel(f), type: 'bad', msg });
+    });
+    S.missing(data).forEach((m) => issues.push({ step: m.step, id: m.id, label: m.label, type: 'miss' }));
+
+    if (!issues.length) return UI.toast('দারুণ! সব প্রয়োজনীয় ঘর ঠিকভাবে পূরণ হয়েছে', 'ok');
+
+    const byStep = {};
+    issues.forEach((it) => (byStep[it.step] = byStep[it.step] || []).push(it));
+    const body = Object.keys(byStep).map((si) => `
+      <div class="mt-3 first:mt-0">
+        <div class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-600">
+          <i data-lucide="${STEPS[si].icon}" class="size-3.5"></i>${STEPS[si].part} · ${STEPS[si].title}
+        </div>
+        <ul class="space-y-1">${byStep[si].map((it) => `
+          <li><button type="button" data-jump data-step="${it.step}" data-id="${esc(it.id)}" class="group flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[14.5px] text-ink hover:bg-brand-50">
+            <span class="mt-2 size-1.5 shrink-0 rounded-full ${it.type === 'bad' ? 'bg-sun-500' : 'bg-berry-500'}"></span>
+            <span class="min-w-0 flex-1"><span class="block">${esc(it.label)}</span>${it.msg ? `<span class="block text-xs font-medium text-sun-500">${esc(it.msg)}</span>` : ''}</span>
+            <i data-lucide="arrow-up-right" class="mt-0.5 size-4 shrink-0 text-muted opacity-0 transition group-hover:opacity-100"></i></button></li>`).join('')}
+        </ul>
+      </div>`).join('');
+
+    UI.dialog({
+      title: `<span class="text-sun-500">${S.toBn(issues.length)}টি বিষয় ঠিক করা দরকার</span>`,
+      icon: 'clipboard-check', tone: 'warn', wide: true,
+      body: `<p>যেকোনো একটিতে ক্লিক করলে সরাসরি সেই ঘরে চলে যাবেন। <span class="text-berry-500">লাল ডট</span> = ফাঁকা প্রয়োজনীয় ঘর, <span class="text-sun-500">হলুদ</span> = ভুল ফরম্যাট।</p>
+        <div class="mt-3 max-h-[46vh] overflow-y-auto rounded-2xl border border-line bg-canvas/60 p-3">${body}</div>`,
+      ok: 'ঠিক আছে', cancel: false,
+      onMount: (d) => d.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-jump]');
+        if (!b) return;
+        d.close('cancel');
+        setTimeout(() => goto(+b.dataset.step, b.dataset.id), 80);
+      }),
+    });
+  }
+
   // ---------- events ----------
   const VIS_KEYS = ['marital', 'loan_has', 'per_same', 'biz_mode', 'p3_license', 'disab'];
   const form = document.getElementById('form');
@@ -493,6 +541,8 @@
     location.href = `preview.html?id=${app.id}`;
   }
   document.getElementById('btn-preview').addEventListener('click', openPreview);
+  document.getElementById('btn-check')?.addEventListener('click', validationSummary);
+  document.querySelectorAll('[data-check]').forEach((b) => b.addEventListener('click', () => { menu.close(); validationSummary(); }));
   document.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', clearAll));
   async function clearAll() {
     menu.close();
